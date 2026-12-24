@@ -1,7 +1,7 @@
 import {arrayBufferToBase64, Platform, Component, getLinkpath, MarkdownRenderer, MarkdownView, Modal, Notice, Plugin, PluginSettingTab, TFile, type SettingDefinitionItem} from 'obsidian';
 import type {DesktopPrinter} from './desktop-printer';
 import type {MobilePrinter} from './mobile-printer';
-import {saveVaultExport} from './vault-export';
+import {DEFAULT_EXPORT_FOLDER,parseExportFolder,saveVaultExport} from './vault-export';
 import type {OutputRequest} from './native-print';
 import {pageBreakEditor} from './page-break-editor';
 import {StudioPanel} from './panel';
@@ -27,7 +27,10 @@ export default class PrintStudioPlugin extends Plugin {
     this.registerEditorExtension(pageBreakEditor);
   }
   openStudio(file:TFile){const modal=new PrintModal(this,file,()=>this.studios.delete(modal));this.studios.add(modal);modal.open();}
-  async saveSettings(settings:Settings){await this.saveData(settings);this.studioSettings=structuredClone(settings);}
+  // An open studio saves its own copy of the presets; the export folder is only changed from the settings tab.
+  async saveSettings(settings:Settings){await this.store({...settings,exportFolder:this.studioSettings.exportFolder});}
+  async setExportFolder(exportFolder:string){await this.store({...this.studioSettings,exportFolder});}
+  private async store(settings:Settings){await this.saveData(settings);this.studioSettings=structuredClone(settings);}
   onunload(){for(const modal of this.studios)modal.close();this.studios.clear();}
 }
 class PrintSettings extends PluginSettingTab {
@@ -39,6 +42,18 @@ class PrintSettings extends PluginSettingTab {
           const file=this.app.workspace.getActiveFile();
           if(file?.extension==='md')this.plugin.openStudio(file);else new Notice('Open a Markdown note first.');
         }));
+      }},
+      {name:'Export folder',desc:'Vault folder for PDFs, HTML and preset backups saved on mobile and Apple Vision Pro. Desktop exports use the system save dialog. Changing this does not move earlier exports.',render:setting=>{
+        setting.addText(text=>{
+          text.setPlaceholder(DEFAULT_EXPORT_FOLDER).setValue(this.plugin.studioSettings.exportFolder);
+          // Commit when editing finishes, so a half-typed path is never saved.
+          text.inputEl.addEventListener('change',()=>{
+            const folder=parseExportFolder(text.getValue());
+            if(folder===null){new Notice('Choose a folder inside this vault. Names cannot start or end with a dot, or contain : * ? " < > |');text.setValue(this.plugin.studioSettings.exportFolder);return;}
+            text.setValue(folder);
+            if(folder!==this.plugin.studioSettings.exportFolder)this.plugin.setExportFolder(folder).catch(()=>new Notice('Print Studio could not save the export folder.'));
+          });
+        });
       }},
       {name:'Preset storage',desc:'Presets and logos are saved in this vault. Import or export presets from the print preview to move them between vaults.'},
     ];
@@ -58,7 +73,7 @@ class PrintModal extends Modal {
         const {MobilePrinter}=await import('./mobile-printer');
         if(this.isClosed)return;
         this.printer=new MobilePrinter(this.contentEl,obsidianUI(this.app).createElement,async (data,title,open)=>{
-          const file=await saveVaultExport(this.app.vault,`${title}.pdf`,data);
+          const file=await saveVaultExport(this.app.vault,`${title}.pdf`,data,this.plugin.studioSettings.exportFolder);
           new Notice(`PDF saved to ${file.path}. Open it to share or print where supported.`,8000);
           if(open && !this.isClosed){await this.app.workspace.getLeaf(false).openFile(file);this.close();}
         });
@@ -80,9 +95,10 @@ class PrintModal extends Modal {
     this.panel=new StudioPanel(root,{
       ui:obsidianUI(this.app),output:request=>this.output(request),mobileOutput:!Platform.isDesktopApp,
       exportFile:Platform.isDesktopApp?undefined:async(content,name)=>{
-        const file=await saveVaultExport(this.app.vault,name,content);new Notice(`Saved to ${file.path}`,8000);
+        const file=await saveVaultExport(this.app.vault,name,content,this.plugin.studioSettings.exportFolder);new Notice(`Saved to ${file.path}`,8000);
       },
       linuxPrint:Platform.isDesktopApp && Platform.isLinux,settings:this.plugin.studioSettings,
+      exportFolder:()=>this.plugin.studioSettings.exportFolder,
       save:s=>this.plugin.saveSettings(s),notify:m=>new Notice(m),
       source:()=>new Promise((resolve,reject)=>{
         this.renderQueue=this.renderQueue.catch(()=>{}).then(async()=>{

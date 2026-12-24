@@ -78,7 +78,7 @@ These markers do not print. In the note editor, they stay hidden until you move 
 
 Wait for **Ready to print**, then choose **Save PDF**, **Print** or **Export HTML**.
 
-On mobile and Apple Vision Pro, **Open PDF** replaces **Print**. **Save PDF** saves in the vault's **Print Studio Exports** folder; **Open PDF** also opens the saved file. Print Studio closes to reveal the PDF; use the file menu to share it or print from an app that supports printing. Existing exports are kept, with numbered filenames for later copies. HTML and preset backups save into the same folder.
+On mobile and Apple Vision Pro, **Open PDF** replaces **Print**. **Save PDF** saves in the vault's **Print Studio Exports** folder, or the one you set under **Settings → Print Studio → Export folder**; **Open PDF** also opens the saved file. Print Studio closes to reveal the PDF; use the file menu to share it or print from an app that supports printing. Existing exports are kept, with numbered filenames for later copies. HTML and preset backups save into the same folder.
 
 Mobile PDFs contain high-resolution page images rather than selectable text. Some complex CSS may render differently, so inspect the saved PDF before sharing. Use desktop export when you need selectable text. Your presets and logos work on both platforms.
 

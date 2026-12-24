@@ -1,3 +1,4 @@
+import {DEFAULT_EXPORT_FOLDER, parseExportFolder} from './vault-export';
 export type Slots = {left: string; center: string; right: string};
 export type SlotFlags = Record<keyof Slots, boolean>;
 export const MAX_CUSTOM_CSS = 50_000;
@@ -15,7 +16,7 @@ export interface Preset {
   differentFirstPage: boolean; firstPageMarginTop: number; firstPageLogoHeight: number;
   firstPageHeader: Slots; firstPageHeaderRule: boolean; logoFirstPageOnly: boolean;
 }
-export interface Settings {version: 1; activeId: string; presets: Preset[]}
+export interface Settings {version: 1; activeId: string; presets: Preset[]; /** Vault folder for mobile exports. */ exportFolder: string}
 export const DEFAULT_PRESET: Preset = {
   id: 'classic', name: 'Studio letterhead', company: 'Your company', logo: '', logoName: '',
   paper: 'A4', orientation: 'portrait', marginTop: 30, marginBottom: 24, marginSide: 22,
@@ -32,7 +33,7 @@ export const DEFAULT_PRESET: Preset = {
   firstPageHeader: {left: '{{company}}', center: '', right: '{{title}}'}, firstPageHeaderRule: true, logoFirstPageOnly: false,
 };
 export function defaults(): Settings {
-  return {version: 1, activeId: 'classic', presets: [structuredClone(DEFAULT_PRESET),
+  return {version: 1, activeId: 'classic', exportFolder: DEFAULT_EXPORT_FOLDER, presets: [structuredClone(DEFAULT_PRESET),
     {...structuredClone(DEFAULT_PRESET), id: 'editorial', name: 'Editorial', company: '', font: 'serif', border: 'none', color: '#3c3834', header: {left: '{{title}}', center: '', right: ''}, footer: {left: '', center: '{{page}}', right: ''}, headerRule: false},
     {...structuredClone(DEFAULT_PRESET), id: 'minimal', name: 'Essential', company: '', border: 'none', color: '#444444', header: {left: '', center: '', right: ''}, footer: {left: '{{title}}', center: '', right: '{{page}} / {{pages}}'}, headerRule: false, footerRule: false}]};
 }
@@ -60,8 +61,9 @@ export function normalizePreset(input: unknown): Preset {
     firstPageHeader:slots(v.firstPageHeader,d.firstPageHeader), firstPageHeaderRule:bool(v.firstPageHeaderRule,d.firstPageHeaderRule), logoFirstPageOnly:bool(v.logoFirstPageOnly,d.logoFirstPageOnly)};
 }
 export function normalizeSettings(input: unknown): Settings {
-  const v=obj(input); if (!Array.isArray(v.presets) || !v.presets.length) return defaults();
+  const v=obj(input); const exportFolder=parseExportFolder(v.exportFolder) ?? DEFAULT_EXPORT_FOLDER;
+  if (!Array.isArray(v.presets) || !v.presets.length) return {...defaults(), exportFolder};
   const seen=new Set<string>(); const presets=v.presets.slice(0,30).map((p,i)=>{const result=normalizePreset(p);if(!result.id || seen.has(result.id)){let suffix=i;do{result.id=`preset-${suffix++}`;}while(seen.has(result.id));}seen.add(result.id);return result;});
-  return {version:1,presets,activeId:presets.some(p=>p.id===v.activeId) ? String(v.activeId) : presets[0].id};
+  return {version:1,exportFolder,presets,activeId:presets.some(p=>p.id===v.activeId) ? String(v.activeId) : presets[0].id};
 }
 export function paperSize(p: Preset): [number,number] {const size: [number,number] = p.paper === 'Letter' ? [215.9,279.4] : [210,297];return p.orientation === 'landscape' ? [size[1],size[0]] : size;}

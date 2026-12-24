@@ -45,7 +45,7 @@ The manifest enables mobile installation. `src/main.ts` imports the desktop adap
 
 `src/mobile-printer.ts` loads the finished snapshot into an offscreen iframe with `sandbox="allow-same-origin"`, without permission to execute scripts. The snapshot retains its script- and network-blocking CSP. The pinned html2canvas 1.4.1 tree parser and canvas renderer read that inert document directly, avoiding its default `document.write` clone, which loses its origin on WebKit. They capture one page at a time at 2× resolution; PDF-Lib writes page images at the requested physical paper size. The interactive preview keeps its original opaque-origin sandbox. Mobile PDF generation has a timeout, releases canvases between pages and removes its frame on success, failure or closure.
 
-Mobile exports use `Vault.create`/`createBinary` inside **Print Studio Exports**, serialize concurrent saves, and never intentionally overwrite an existing export. No private native bridge, external service, network proxy or system file path is used. The mobile PDF is rasterized, so text selection and exact rendering of all CSS are not promised.
+Mobile exports use `Vault.create`/`createBinary` inside **Print Studio Exports** or the vault folder chosen in settings, serialize concurrent saves, and never intentionally overwrite an existing export. No private native bridge, external service, network proxy or system file path is used. The mobile PDF is rasterized, so text selection and exact rendering of all CSS are not promised.
 
 ## Desktop printing
 
