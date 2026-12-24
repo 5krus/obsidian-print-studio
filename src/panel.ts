@@ -9,6 +9,7 @@ import {exportPresets, importPresets, restoreBuiltInPresets, MAX_PRESET_FILE_BYT
 import {PresetHistory} from './history';
 import type {NoteFormatting} from './note-formatting';
 import {compileContentCss} from './content-css';
+import {DEFAULT_EXPORT_FOLDER} from './vault-export';
 let fieldId = 0;
 export interface StudioHost {
   settings:Settings;
@@ -18,6 +19,8 @@ export interface StudioHost {
   notify(message:string):void;
   linuxPrint?:boolean;
   mobileOutput?:boolean;
+  /** Vault folder that mobile exports are saved in. */
+  exportFolder?():string;
   exportFile?(content:string,filename:string,type:string):Promise<void>;
   output?(request:OutputRequest):Promise<void>;
 }
@@ -172,7 +175,7 @@ export class StudioPanel {
       }
       this.notes.append(details);
     }
-    this.notes.append(this.el('span','',`Save PDF uses ${this.preset.paper} ${this.preset.orientation} at actual size. ${this.host.mobileOutput?'Mobile PDFs contain page images; text is not selectable. Files are saved in Print Studio Exports in your vault. Open the PDF, then use its file menu to share or print where supported.':this.host.linuxPrint?'Print uses this paper size and fits the document to the printer’s printable area. If printing a saved PDF elsewhere, select the same paper size.':'Print sends the same settings to your printer; check them if you change printers.'}`));
+    this.notes.append(this.el('span','',`Save PDF uses ${this.preset.paper} ${this.preset.orientation} at actual size. ${this.host.mobileOutput?`Mobile PDFs contain page images; text is not selectable. Files are saved in ${this.host.exportFolder?.()??DEFAULT_EXPORT_FOLDER} in your vault. Open the PDF, then use its file menu to share or print where supported.`:this.host.linuxPrint?'Print uses this paper size and fits the document to the printer’s printable area. If printing a saved PDF elsewhere, select the same paper size.':'Print sends the same settings to your printer; check them if you change printers.'}`));
   }
   private requestOutput(kind:'pdf'|'print') {
     if(this.outputBusy || !this.pageCount || !this.token)return;
