@@ -17,6 +17,18 @@ export function expandTemplate(template: string, context: DocumentContext, compa
 }
 /** Frontmatter must be at the beginning; do not mistake a body divider for metadata. */
 export function stripFrontmatter(markdown: string): string {return markdown.replace(/^\uFEFF?---[ \t]*\r?\n[\s\S]*?\r?\n(?:---|\.\.\.)[ \t]*(?:\r?\n|$)/,'');}
+/** The frontmatter block of a note, with its closing line, or an empty string. */
+export function frontmatterBlock(markdown:string):string {return markdown.slice(0,markdown.length-stripFrontmatter(markdown).length);}
+/**
+ * The text of the given editor selections, in document order, without the
+ * note's frontmatter. Several selections are separated by a blank line.
+ */
+export function selectedMarkdown(markdown:string,ranges:Array<{from:number;to:number}>):string {
+  const start=frontmatterBlock(markdown).length;
+  return ranges.map(range=>({from:Math.max(start,Math.min(range.from,range.to)),to:Math.min(markdown.length,Math.max(range.from,range.to))}))
+    .filter(range=>range.to>range.from).sort((a,b)=>a.from-b.from)
+    .map(range=>markdown.slice(range.from,range.to)).filter(text=>text.trim()).join('\n\n');
+}
 /** Shared by print preparation and the editor so examples stay untouched. */
 export function printMarkerLines(markdown:string):Array<{line:number;kind:'break'|'bottom'}> {
   const lines=markdown.split('\n');

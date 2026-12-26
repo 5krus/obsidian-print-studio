@@ -1,4 +1,4 @@
-import {arrayBufferToBase64, Platform, Component, getLinkpath, MarkdownRenderer, MarkdownView, Modal, Notice, Plugin, PluginSettingTab, TFile, type SettingDefinitionItem} from 'obsidian';
+import {arrayBufferToBase64, Platform, Component, getLinkpath, MarkdownRenderer, MarkdownView, Modal, Notice, Plugin, PluginSettingTab, TFile, type Editor, type SettingDefinitionItem} from 'obsidian';
 import type {DesktopPrinter} from './desktop-printer';
 import type {MobilePrinter} from './mobile-printer';
 import {DEFAULT_EXPORT_FOLDER,parseExportFolder,saveVaultExport} from './vault-export';
@@ -7,7 +7,7 @@ import {pageBreakEditor} from './page-break-editor';
 import {StudioPanel} from './panel';
 import {obsidianUI} from './obsidian-ui';
 import {normalizeSettings, type Settings} from './settings';
-import {prepareMarkdown} from './template';
+import {frontmatterBlock, prepareMarkdown, selectedMarkdown} from './template';
 import DOMPurify from 'dompurify';
 import {resolveVaultImage} from './attachments';
 import {serializeRenderedNote} from './rendered-note';
@@ -21,17 +21,29 @@ export default class PrintStudioPlugin extends Plugin {
   async onload() {
     this.studioSettings=normalizeSettings(await this.loadData());
     this.addCommand({id:'preview',name:'Preview & print current note',checkCallback:checking=>{const file=this.app.workspace.getActiveFile();if(file?.extension!=='md')return false;if(!checking)this.openStudio(file);return true;}});
+    this.addCommand({id:'preview-selection',name:'Preview & print selected text',editorCheckCallback:(checking,editor,context)=>{const file=context.file;if(file?.extension!=='md' || !selectionOf(editor))return false;if(!checking)this.openStudio(file,{editor,selectionOnly:true});return true;}});
     this.addRibbonIcon('printer','Print Studio',()=>{const file=this.app.workspace.getActiveFile();if(file?.extension==='md')this.openStudio(file);else new Notice('Open a Markdown note to use Print Studio.');});
     this.registerEvent(this.app.workspace.on('file-menu',(menu,file)=>{if(file instanceof TFile && file.extension==='md')menu.addItem(item=>item.setTitle('Open in Print Studio').setIcon('printer').onClick(()=>this.openStudio(file)));}));
+    this.registerEvent(this.app.workspace.on('editor-menu',(menu,editor,context)=>{const file=context.file;if(file?.extension==='md' && selectionOf(editor))menu.addItem(item=>item.setTitle('Print selection in Print Studio').setIcon('printer').onClick(()=>this.openStudio(file,{editor,selectionOnly:true})));}));
     this.addSettingTab(new PrintSettings(this));
     this.registerEditorExtension(pageBreakEditor);
   }
-  openStudio(file:TFile){const modal=new PrintModal(this,file,()=>this.studios.delete(modal));this.studios.add(modal);modal.open();}
+  openStudio(file:TFile,options:{editor?:Editor;selectionOnly?:boolean}={}) {
+    // Read the selection now: the note's editor is out of reach once the studio is open.
+    const view=this.app.workspace.getActiveViewOfType(MarkdownView);
+    const editor=options.editor ?? (view && view.file?.path===file.path && view.getMode()==='source'?view.editor:undefined);
+    const modal=new PrintModal(this,file,()=>this.studios.delete(modal),editor?selectionOf(editor):'',Boolean(options.selectionOnly));
+    this.studios.add(modal);modal.open();
+  }
   // An open studio saves its own copy of the presets; the export folder is only changed from the settings tab.
   async saveSettings(settings:Settings){await this.store({...settings,exportFolder:this.studioSettings.exportFolder});}
   async setExportFolder(exportFolder:string){await this.store({...this.studioSettings,exportFolder});}
   private async store(settings:Settings){await this.saveData(settings);this.studioSettings=structuredClone(settings);}
   onunload(){for(const modal of this.studios)modal.close();this.studios.clear();}
+}
+/** The selected Markdown, without frontmatter; empty when nothing is selected. */
+function selectionOf(editor:Editor):string {
+  return selectedMarkdown(editor.getValue(),editor.listSelections().map(selection=>({from:editor.posToOffset(selection.anchor),to:editor.posToOffset(selection.head)})));
 }
 class PrintSettings extends PluginSettingTab {
   constructor(private plugin:PrintStudioPlugin){super(plugin.app,plugin);}
@@ -87,7 +99,8 @@ class PrintModal extends Modal {
   private renderComponent?:Component;
   private isClosed=false;
   private renderAbort=new AbortController();
-  constructor(private plugin:PrintStudioPlugin,private file:TFile,private closed:()=>void){super(plugin.app);}
+  constructor(private plugin:PrintStudioPlugin,private file:TFile,private closed:()=>void,private selectedText='',private startWithSelection=false){super(plugin.app);}
+  // Obsidian's Modal has a `selection` of its own; these names must stay distinct from it.
   onOpen(){
     this.modalEl.addClass('ps-modal');this.setTitle('Print Studio');this.titleEl.addClass('ps-modal-title');this.component.load();
     this.renderRoot=this.contentEl.createDiv({cls:'markdown-reading-view'}).createDiv({cls:'ps-render-source markdown-preview-view markdown-rendered'});
@@ -100,17 +113,20 @@ class PrintModal extends Modal {
       linuxPrint:Platform.isDesktopApp && Platform.isLinux,settings:this.plugin.studioSettings,
       exportFolder:()=>this.plugin.studioSettings.exportFolder,
       save:s=>this.plugin.saveSettings(s),notify:m=>new Notice(m),
-      source:()=>new Promise((resolve,reject)=>{
+      selectionAvailable:Boolean(this.selectedText),selectionOnly:this.startWithSelection,
+      source:options=>new Promise((resolve,reject)=>{
         this.renderQueue=this.renderQueue.catch(()=>{}).then(async()=>{
-          try{resolve(await this.renderNote());}catch(e){reject(e instanceof Error?e:new Error(String(e)));}
+          try{resolve(await this.renderNote(Boolean(options?.selectionOnly)));}catch(e){reject(e instanceof Error?e:new Error(String(e)));}
         });
       }),
     });
   }
-  private async renderNote(){
+  private async renderNote(selectionOnly=false){
     if(this.isClosed)throw new Error('Print preview was closed.');
     const view=this.app.workspace.getActiveViewOfType(MarkdownView);
-    const markdown=view?.file?.path===this.file.path ? view.editor.getValue() : await this.app.vault.read(this.file);
+    const note=view?.file?.path===this.file.path ? view.editor.getValue() : await this.app.vault.read(this.file);
+    // Keep the frontmatter with a selection: note classes and plugin styles depend on it.
+    const markdown=selectionOnly && this.selectedText ? frontmatterBlock(note)+this.selectedText : note;
     const root=this.renderRoot!;root.empty();
     const metadata=this.app.metadataCache.getFileCache(this.file)?.frontmatter ?? {};
     root.className='ps-render-source markdown-preview-view markdown-rendered';

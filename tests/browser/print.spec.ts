@@ -342,3 +342,76 @@ for(const options of ['', '&paper=Letter&orientation=landscape', '&firstPage&top
     await output.close();
   });
 }
+
+test('a page range exports only those pages, numbered as in the full document',async({page,browser},testInfo)=>{
+  await page.goto('/test.html');
+  await expect(page.getByRole('status')).toContainText('Ready to print');
+  const total=await page.evaluate(()=>window.testPages);expect(total).toBeGreaterThanOrEqual(5);
+  await page.locator('[data-section="Export range"] summary').click();
+  const range=page.getByRole('textbox',{name:'Pages',exact:true});
+  await range.fill(`2, 4-5, ${total+1}`);
+  await expect(page.getByRole('status')).toContainText('Fix the page range');
+  await expect(range).toHaveAttribute('aria-invalid','true');
+  await page.getByRole('button',{name:'Save PDF',exact:true}).click();
+  await expect.poll(()=>page.evaluate(()=>window.testNotices.at(-1))).toContain(`This document has ${total} pages`);
+  expect(await page.evaluate(()=>window.testOutput)).toBeUndefined();
+  await range.fill('2, 4-5');
+  await expect(page.getByRole('status')).toHaveText(`${total} pages · 3 selected · Ready to print`);
+  // The preview keeps every page; only the output is limited.
+  await expect(page.frameLocator('.ps-frame').locator('.pagedjs_page')).toHaveCount(total);
+  await page.getByRole('button',{name:'Save PDF',exact:true}).click();
+  await expect.poll(()=>page.evaluate(()=>window.testOutput?.kind)).toBe('pdf');
+  const request=await page.evaluate(()=>window.testOutput);
+  const output=await browser.newPage();await output.setContent(request.html);await output.evaluate(()=>document.fonts.ready);
+  await expect(output.locator('.pagedjs_page')).toHaveCount(3);
+  const pdf=testInfo.outputPath('range.pdf');
+  await output.pdf({path:pdf,format:request.preset.paper,preferCSSPageSize:true,scale:1,printBackground:true,displayHeaderFooter:false,margin:{top:0,bottom:0,left:0,right:0}});
+  await writeFile(pdf,await preparePDF(await readFile(pdf),request.preset));
+  // Exactly three sheets: no blank page where the omitted pages were, or at the end.
+  expect(Number(execFileSync('pdfinfo',[pdf],{encoding:'utf8'}).match(/Pages:\s+(\d+)/)?.[1])).toBe(3);
+  const sheet=(number:number)=>execFileSync('pdftotext',['-raw','-f',String(number),'-l',String(number),pdf,'-'],{encoding:'utf8'}).replace(/\s+/g,' ');
+  [2,4,5].forEach((original,index)=>{
+    const text=sheet(index+1);
+    expect(text).toMatch(new RegExp(`${original} ?/ ?${total}`));
+    expect(text).toContain('PRINT-CHECK HEADER');expect(text).toContain('PRINT-CHECK FOOTER');
+  });
+  // The exported pages hold what the preview shows on those pages, and nothing from the others.
+  const preview=page.frameLocator('.ps-frame').locator('.pagedjs_page');
+  const words=async(index:number)=>(await preview.nth(index).locator('.pagedjs_page_content').innerText()).match(/(?:ROW|PARAGRAPH)-\d{3}|MANUAL-BREAK-START|END-OF-DOCUMENT/g)??[];
+  const text=execFileSync('pdftotext',['-layout',pdf,'-'],{encoding:'utf8'});
+  for(const index of [1,3,4])for(const word of await words(index))expect(text).toContain(word);
+  for(const index of [0,2])for(const word of await words(index))expect(text).not.toContain(word);
+  await testInfo.attach('Page range PDF',{path:pdf,contentType:'application/pdf'});
+  const downloadPromise=page.waitForEvent('download');
+  await page.getByRole('button',{name:'Export HTML',exact:true}).click();
+  const html=await readFile((await (await downloadPromise).path())!,'utf8');
+  await output.setContent(html);await expect(output.locator('.pagedjs_page')).toHaveCount(3);
+  await range.fill('');
+  await expect(page.getByRole('status')).toHaveText(`${total} pages · Ready to print`);
+  await page.getByRole('button',{name:'Print',exact:true}).click();
+  await expect.poll(()=>page.evaluate(()=>window.testOutput?.kind)).toBe('print');
+  await output.setContent(await page.evaluate(()=>window.testOutput.html));await expect(output.locator('.pagedjs_page')).toHaveCount(total);
+  await output.close();
+});
+
+test('selected text replaces the note in the preview and can be switched back',async({page})=>{
+  await page.goto('/test.html');
+  await expect(page.getByRole('status')).toContainText('Ready to print');
+  await expect(page.getByRole('switch',{name:'Selected text only',exact:true})).toHaveCount(0);
+  await page.goto('/test.html?selection=only');
+  await expect(page.getByRole('status')).toHaveText('1 page · Ready to print');
+  const toggle=page.getByRole('switch',{name:'Selected text only',exact:true});
+  await expect(toggle).toBeVisible();await expect(toggle).toBeChecked();
+  const preview=page.frameLocator('.ps-frame');
+  await expect(preview.getByRole('heading',{name:'SELECTED-HEADING',exact:true})).toBeVisible();
+  await expect(preview.getByText('END-OF-DOCUMENT')).toHaveCount(0);
+  await expect(page.locator('.ps-note-name')).toHaveText('Print validation — selected text');
+  await page.getByRole('button',{name:'Save PDF',exact:true}).click();
+  await expect.poll(()=>page.evaluate(()=>window.testOutput?.title)).toBe('Print validation - selection');
+  await toggle.click();
+  await expect(page.getByRole('status')).toContainText('Ready to print');
+  expect(await page.evaluate(()=>window.testPages)).toBeGreaterThan(1);
+  await expect(preview.getByText('END-OF-DOCUMENT')).toHaveCount(1);
+  await expect(page.locator('.ps-note-name')).toHaveText('Print validation');
+  expect(await page.evaluate(()=>window.testReads)).toBe(2);
+});

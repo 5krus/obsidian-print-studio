@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {defaults,normalizeSettings,normalizePreset,paperSize} from '../src/settings';
-import {expandTemplate,prepareMarkdown,stripFrontmatter} from '../src/template';
+import {expandTemplate,frontmatterBlock,prepareMarkdown,selectedMarkdown,stripFrontmatter} from '../src/template';
 const context={title:'Proposal <draft>',vault:'Work',date:'13 Sep 2026',metadata:{client:'Acme & Co.',reference:42,confidential:true,nested:{secret:'no'}}};
 test('templates expand metadata, branding and real page totals without interpreting markup',()=>{
   assert.equal(expandTemplate('{{company}} / {{title}} / {{page}} of {{pages}} / {{meta:client}}',context,'North',3,12),'North / Proposal <draft> / 3 of 12 / Acme & Co.');
@@ -51,4 +51,19 @@ test('native preparation retains frontmatter for postprocessors without transfor
   assert.ok(prepared.startsWith('---\nftcTheme: default\nexample: |\n  ====\n---\n'));
   assert.equal((prepared.match(/ps-page-break/g)??[]).length,1);
   assert.doesNotMatch(prepareMarkdown(markdown),/ftcTheme/);
+});
+test('selected text keeps document order, leaves out frontmatter and ignores empty selections',()=>{
+  const note='---\ncssclasses: wide\n---\n# Title\n\nFirst paragraph.\n\n## Second\n\nLast paragraph.';
+  const at=(text:string)=>note.indexOf(text);
+  assert.equal(frontmatterBlock(note),'---\ncssclasses: wide\n---\n');assert.equal(frontmatterBlock('# No properties'),'');
+  assert.equal(selectedMarkdown(note,[{from:at('First'),to:at('First')+16}]),'First paragraph.');
+  // A selection made backwards, and several cursors listed out of order.
+  assert.equal(selectedMarkdown(note,[{from:at('Last')+4,to:at('## Second')},{from:at('# Title'),to:at('# Title')+7}]),'# Title\n\n## Second\n\nLast');
+  // Selecting from the top of the note must not print its properties as text.
+  assert.equal(selectedMarkdown(note,[{from:0,to:at('# Title')+7}]),'# Title');
+  assert.equal(selectedMarkdown(note,[{from:2,to:10}]),'');
+  assert.equal(selectedMarkdown(note,[{from:5,to:5},{from:at('# Title')+7,to:at('# Title')+9}]),'');
+  assert.equal(selectedMarkdown(note,[{from:at('Last'),to:9999}]),'Last paragraph.');
+  // The frontmatter goes back in front of a selection so note classes still apply.
+  assert.equal(prepareMarkdown(frontmatterBlock(note)+selectedMarkdown(note,[{from:at('## Second'),to:note.length}]),true),'---\ncssclasses: wide\n---\n## Second\n\nLast paragraph.');
 });

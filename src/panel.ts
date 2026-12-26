@@ -10,11 +10,16 @@ import {PresetHistory} from './history';
 import type {NoteFormatting} from './note-formatting';
 import {compileContentCss} from './content-css';
 import {DEFAULT_EXPORT_FOLDER} from './vault-export';
+import {MAX_PAGE_RANGE_LENGTH, parsePageRange} from './page-range';
 let fieldId = 0;
 export interface StudioHost {
   settings:Settings;
   ui:StudioUI;
-  source():Promise<{html:string;formatting?:NoteFormatting;context:DocumentContext;warnings:string[]}>;
+  source(options?:{selectionOnly?:boolean}):Promise<{html:string;formatting?:NoteFormatting;context:DocumentContext;warnings:string[]}>;
+  /** Text was selected in the editor when the studio opened. */
+  selectionAvailable?:boolean;
+  /** Start with only that selection in the document. */
+  selectionOnly?:boolean;
   save(settings:Settings):Promise<void>;
   notify(message:string):void;
   linuxPrint?:boolean;
@@ -69,19 +74,26 @@ export class StudioPanel {
   private sourceWarnings:string[]=[];
   private layoutWarnings:LayoutWarning[]=[];
   private title='document';
+  // What to export is a choice for this session; it is not part of a preset.
+  private pageRange='';
+  private rangeInput?:HTMLInputElement;
+  private rangeFeedback?:HTMLElement;
+  private selectionOnly=false;
   private onMessage=(event:MessageEvent<unknown>)=>{
     const message=frameMessage(event.data);
     if(event.source!==this.frame.contentWindow || !message || message.token!==this.token || this.disposed) return;
-    if(message.type==='ready') {this.syncTheme();window.clearTimeout(this.timeout);this.status.textContent=`${message.pages} ${message.pages===1?'page':'pages'} · Ready to print`;this.printButton.disabled=this.outputBusy;this.pdfButton.disabled=this.outputBusy;this.exportButton.disabled=false;this.pageCount=message.pages;this.currentPage=Math.min(this.currentPage,this.pageCount);this.updateNavigation();this.frame.contentWindow?.postMessage({type:'zoom',value:this.zoomSelect.value,token:this.token},'*');this.goToPage(this.currentPage);this.renderNotes();}
+    if(message.type==='ready') {this.syncTheme();window.clearTimeout(this.timeout);this.printButton.disabled=this.outputBusy;this.pdfButton.disabled=this.outputBusy;this.exportButton.disabled=false;this.pageCount=message.pages;this.currentPage=Math.min(this.currentPage,this.pageCount);this.updateNavigation();this.frame.contentWindow?.postMessage({type:'zoom',value:this.zoomSelect.value,token:this.token},'*');this.goToPage(this.currentPage);this.renderNotes();this.updateRange();}
     if(message.type==='viewport' && this.pageCount && Number.isInteger(message.page)) {this.currentPage=Math.min(this.pageCount,Math.max(1,message.page));this.updateNavigation(this.pageInput.ownerDocument.activeElement===this.pageInput);}
     if(message.type==='warnings') {this.layoutWarnings=message.warnings;this.renderNotes();}
     if(message.type==='error') {this.disablePreview();window.clearTimeout(this.timeout);this.status.textContent='Preview failed';this.host.notify('Print Studio: '+String(message.message));}
     if(message.type==='output')void this.finishOutput(message);
-    if(message.type==='exported' && typeof message.html==='string') this.download(message.html, `${this.safeFilename(this.title)} — Print Studio.html`, 'text/html;charset=utf-8');
+    if(message.type==='exported' && typeof message.html==='string') this.download(message.html, `${this.outputName} — Print Studio.html`, 'text/html;charset=utf-8');
   };
   constructor(private root:HTMLElement, private host:StudioHost) {
     this.settings = structuredClone(host.settings);
     this.history = new PresetHistory(this.settings);
+    this.selectionOnly = Boolean(host.selectionAvailable && host.selectionOnly);
+    if(host.selectionAvailable) this.expanded.add('Export range');
     root.classList.add('ps-studio');
     const top = this.el('header', 'ps-top');
     const identity = this.el('div', 'ps-identity');
@@ -93,7 +105,7 @@ export class StudioPanel {
     top.append(identity, this.noteName);
     const actions = this.el('div', 'ps-actions');
     host.ui.button(actions, 'Refresh note', () => void this.render(true), {icon: 'refresh-cw'});
-    this.exportButton = host.ui.button(actions, 'Export HTML', () => this.frame.contentWindow?.postMessage({type:'export', token:this.token}, '*'), {tooltip:'Export pages as a self-contained HTML document'});
+    this.exportButton = host.ui.button(actions, 'Export HTML', () => this.exportHtml(), {tooltip:'Export pages as a self-contained HTML document'});
     this.printButton = host.ui.button(actions, host.mobileOutput?'Open PDF':'Print', () => this.requestOutput('print'), {tooltip:host.mobileOutput?'Save a PDF in your vault and open it for sharing or printing':host.linuxPrint?'Choose a printer and print with the selected paper size':'Open the system print dialog'});
     this.pdfButton = host.ui.button(actions, 'Save PDF', () => this.requestOutput('pdf'), {primary:true,tooltip:'Save a PDF with the preview’s paper size and orientation'});
     this.pdfButton.classList.add('ps-primary');
@@ -150,6 +162,33 @@ export class StudioPanel {
     (preferred?.disabled?(redo?this.undoButton:this.redoButton):preferred)?.focus();
   }
   private safeFilename(name:string) {return name.replace(/[^\p{L}\p{N} _-]/gu,'').slice(0,100)||'document';}
+  // A selection gets its own name, so it does not replace an export of the whole note.
+  private get outputName() {const name=this.safeFilename(this.title);return this.selectionOnly?`${name.slice(0,88)} - selection`:name;}
+  private chosenPages() {return parsePageRange(this.pageRange,this.pageCount);}
+  /** Shows the page range's state beside its field and in the preview status. */
+  private updateRange() {
+    if(!this.pageCount)return;
+    const {pages,error}=this.chosenPages();
+    if(this.rangeFeedback)this.rangeFeedback.textContent=error??'';
+    if(error)this.rangeInput?.setAttribute('aria-invalid','true');else this.rangeInput?.removeAttribute('aria-invalid');
+    const total=`${this.pageCount} ${this.pageCount===1?'page':'pages'}`;
+    this.status.textContent=error?`${total} · Fix the page range to export`:pages && pages.length<this.pageCount?`${total} · ${pages.length} selected · Ready to print`:`${total} · Ready to print`;
+  }
+  /** Pages for an output command: undefined for every page, null when the range cannot be used. */
+  private outputPages():number[]|undefined|null {
+    const {pages,error}=this.chosenPages();
+    if(error) {
+      this.host.notify(error);
+      const section=this.rangeInput?.closest('details');if(section)section.open=true;
+      this.rangeInput?.focus();return null;
+    }
+    return pages && pages.length<this.pageCount?pages:undefined;
+  }
+  private exportHtml() {
+    if(!this.pageCount || !this.token)return;
+    const pages=this.outputPages();if(pages===null)return;
+    this.frame.contentWindow?.postMessage({type:'export',token:this.token,...(pages && {pages})},'*');
+  }
   private download(content:string, filename:string, type:string) {
     if(this.host.exportFile){void this.host.exportFile(content,filename,type).catch(error=>this.host.notify(`Export failed: ${error instanceof Error?error.message:String(error)}`));return;}
     const url=URL.createObjectURL(new Blob([content],{type}));
@@ -180,10 +219,11 @@ export class StudioPanel {
   private requestOutput(kind:'pdf'|'print') {
     if(this.outputBusy || !this.pageCount || !this.token)return;
     if(!this.host.output){this.host.notify('Printing is unavailable. Export HTML and print it from a desktop browser.');return;}
+    const pages=this.outputPages();if(pages===null)return;
     this.outputBusy=true;this.printButton.disabled=true;this.pdfButton.disabled=true;
-    this.pendingOutput={kind,token:this.token,preset:structuredClone(this.preset),title:this.safeFilename(this.title)};
+    this.pendingOutput={kind,token:this.token,preset:structuredClone(this.preset),title:this.outputName};
     this.outputTimer=window.setTimeout(()=>{this.pendingOutput=undefined;this.resetOutput();this.host.notify('Could not prepare the print document. Please try again.');},30_000);
-    this.frame.contentWindow?.postMessage({type:kind,token:this.token},'*');
+    this.frame.contentWindow?.postMessage({type:kind,token:this.token,...(pages && {pages})},'*');
   }
   private resetOutput() {
     window.clearTimeout(this.outputTimer);this.outputBusy=false;
@@ -355,6 +395,21 @@ export class StudioPanel {
     this.redoButton=this.host.ui.button(history,'Redo change',()=>this.restore(true));
     presetBox.append(history);this.updateHistory();
 
+    const range = this.section('Export range');
+    const pagesRow = this.row(range, 'Pages', 'Such as 3-5 or 3,6,9. Leave empty for all pages. Not saved with the preset.', true);
+    const pagesInput = this.host.ui.text(pagesRow.control, this.pageRange) as HTMLInputElement;
+    pagesInput.maxLength = MAX_PAGE_RANGE_LENGTH; pagesInput.placeholder = 'All pages'; pagesInput.spellcheck = false;
+    this.describe(pagesInput, pagesRow);
+    const rangeFeedback = this.el('p', 'ps-tip'); rangeFeedback.setAttribute('aria-live', 'polite'); range.append(rangeFeedback);
+    this.rangeInput = pagesInput; this.rangeFeedback = rangeFeedback;
+    pagesInput.oninput = () => {this.pageRange = pagesInput.value; this.updateRange();};
+    if(this.host.selectionAvailable) {
+      const row = this.row(range, 'Selected text only', 'Use only the text that was selected in the editor when Print Studio opened.');
+      row.element.classList.add('mod-toggle');
+      this.describe(this.host.ui.toggle(row.control, this.selectionOnly, value => {this.selectionOnly = value; void this.render(true);}), row);
+    }
+    this.updateRange();
+
     const brand = this.section('Identity');
     this.text(brand, 'Preset name', this.preset.name, value => {
       this.preset.name=value;
@@ -466,11 +521,11 @@ export class StudioPanel {
     }
     try {
       if(refresh || !this.sourcePromise) {
-        const pending=Promise.resolve().then(()=>this.host.source());this.sourcePromise=pending;
+        const pending=Promise.resolve().then(()=>this.host.source({selectionOnly:this.selectionOnly}));this.sourcePromise=pending;
         void pending.catch(()=>{if(this.sourcePromise===pending)this.sourcePromise=undefined;});
       }
       const source=await this.sourcePromise;if(this.disposed || revision!==this.revision)return;
-      this.title=source.context.title;this.noteName.textContent=this.title;this.noteName.title=this.title;
+      this.title=source.context.title;this.noteName.textContent=this.selectionOnly?`${this.title} — selected text`:this.title;this.noteName.title=this.noteName.textContent;
       this.metadata=source.context.metadata;this.updatePlaceholders();this.sourceWarnings=source.warnings;this.renderNotes();
       this.frame.srcdoc=frameDocument({html:source.html,formatting:source.formatting,preset,context:source.context},this.token,this.host.ui.createElement,this.colorScheme());
       this.timeout=window.setTimeout(()=>{if(!this.disposed && revision===this.revision)this.status.textContent='This note is taking longer to paginate. Try refreshing the note.';},30000);

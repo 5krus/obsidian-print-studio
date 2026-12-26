@@ -107,7 +107,7 @@ test('preview readiness is scoped to the current frame job; edits cannot print s
     const print=document.querySelector<HTMLButtonElement>('.ps-primary')!;const old=token();
     send(old,null);assert.equal(print.disabled,true,'Foreign message must not enable printing');
     send(old);assert.equal(print.disabled,false);
-    const company=document.querySelectorAll<HTMLInputElement>('input[type=text]')[1];company.value='New brand';company.dispatchEvent(new dom.window.Event('input'));
+    const company=document.querySelectorAll<HTMLInputElement>('[data-section="Identity"] input[type=text]')[1];company.value='New brand';company.dispatchEvent(new dom.window.Event('input'));
     assert.equal(print.disabled,true);send(old);assert.equal(print.disabled,true,'Old pages must stay unprintable after an edit');
     await tick();assert.equal(saved?.presets[0].company,'New brand');
     await panel.render();send(token());assert.equal(print.disabled,false);assert.match(frame.srcdoc,/New brand/);
@@ -131,7 +131,7 @@ test('preset edits retain open sections and use an accessible confirmation befor
     await tick();
     assert.equal(saved?.presets.length,2);
     assert.equal(document.querySelector<HTMLDetailsElement>('[data-section="Page layout"]')!.open,true);
-    const name=document.querySelector<HTMLInputElement>('input[type=text]')!;
+    const name=document.querySelector<HTMLInputElement>('[data-section="Identity"] input[type=text]')!;
     name.value='My letterhead';name.dispatchEvent(new dom.window.Event('input'));
     assert.equal(document.querySelector('select')!.selectedOptions[0].textContent,'My letterhead');
     const toggle=document.querySelector<HTMLElement>('[role=switch]')!;
@@ -207,5 +207,76 @@ test('PDF and print requests reject unsolicited, duplicate and stale snapshots a
     assert.equal(calls.length,2);assert.equal(calls[1].kind,'print');
     rejectOutput(new Error('Printer unavailable'));await tick();
     assert.equal(button('Print').disabled,false);
+  }finally{panel.dispose();}
+});
+
+test('a page range limits every output, names its pages in the status and blocks an impossible range',async()=>{
+  const notices:string[]=[],outputs:string[]=[];
+  const panel=new StudioPanel(document.querySelector('#root')!,{ui:browserUI,settings:defaults(),source:async()=>source,save:async()=>{},notify:m=>notices.push(m),output:async request=>{outputs.push(request.title);}});
+  const frame=document.querySelector('iframe')!;
+  const posted:Array<Record<string,unknown>>=[];
+  frame.contentWindow!.postMessage=((data:Record<string,unknown>)=>{posted.push(data);}) as Window['postMessage'];
+  const commands=()=>posted.filter(data=>['pdf','print','export'].includes(String(data.type)));
+  try {
+    await tick();send({type:'ready',pages:9});
+    const status=document.querySelector('[role=status]')!;
+    const field=document.querySelector<HTMLInputElement>('[data-section="Export range"] input')!;
+    const type=(value:string)=>{field.value=value;field.dispatchEvent(new dom.window.Event('input'));};
+    assert.equal(field.placeholder,'All pages');assert.equal(status.textContent,'9 pages · Ready to print');
+    button('Save PDF').click();assert.deepEqual(commands().at(-1),{type:'pdf',token:job().token});
+    send({type:'output',kind:'pdf',html:'<html></html>'});await tick();assert.deepEqual(outputs,['Note']);
+
+    type('3-5, 9');assert.equal(status.textContent,'9 pages · 4 selected · Ready to print');
+    button('Save PDF').click();assert.deepEqual(commands().at(-1),{type:'pdf',token:job().token,pages:[3,4,5,9]});
+    send({type:'output',kind:'pdf',html:'<html></html>'});await tick();
+    button('Print').click();assert.deepEqual(commands().at(-1),{type:'print',token:job().token,pages:[3,4,5,9]});
+    send({type:'output',kind:'print',html:'<html></html>'});await tick();
+    button('Export HTML').click();assert.deepEqual(commands().at(-1),{type:'export',token:job().token,pages:[3,4,5,9]});
+    // Naming every page is the same as naming none.
+    type('1-9');assert.equal(status.textContent,'9 pages · Ready to print');
+    button('Export HTML').click();assert.deepEqual(commands().at(-1),{type:'export',token:job().token});
+
+    const sent=commands().length;
+    type('12');assert.equal(field.getAttribute('aria-invalid'),'true');assert.match(status.textContent!,/Fix the page range/);
+    assert.match(document.querySelector('[data-section="Export range"] [aria-live]')!.textContent!,/Page 12 is past the end/);
+    for(const name of ['Save PDF','Print','Export HTML'])button(name).click();
+    assert.equal(commands().length,sent,'An impossible range must not produce output');
+    assert.equal(notices.length,3);assert.match(notices[0],/This document has 9 pages/);
+    assert.equal(document.querySelector<HTMLDetailsElement>('[data-section="Export range"]')!.open,true);
+    assert.equal(button('Save PDF').disabled,false,'A refused request must not leave the buttons busy');
+
+    // A range that fitted can stop fitting when a layout change removes pages; it is kept and checked again.
+    type('8');assert.equal(field.hasAttribute('aria-invalid'),false);
+    await panel.render();send({type:'ready',pages:7});
+    assert.equal(document.querySelector<HTMLInputElement>('[data-section="Export range"] input')!.value,'8');
+    assert.match(status.textContent!,/7 pages · Fix the page range/);
+    await panel.render();send({type:'ready',pages:8});assert.equal(status.textContent,'8 pages · 1 selected · Ready to print');
+  }finally{panel.dispose();}
+});
+
+test('selected text is offered only when there was a selection, re-reads the note and names its exports',async()=>{
+  const plain=new StudioPanel(document.querySelector('#root')!,{ui:browserUI,settings:defaults(),source:async()=>source,save:async()=>{},notify:()=>{}});
+  try {
+    await tick();assert.equal(document.querySelector('[data-section="Export range"] [role=switch]'),null);
+    assert.equal(document.querySelector<HTMLDetailsElement>('[data-section="Export range"]')!.open,false);
+  }finally{plain.dispose();}
+  const reads:boolean[]=[],exports:string[]=[],outputs:string[]=[];
+  const panel=new StudioPanel(document.querySelector('#root')!,{ui:browserUI,settings:defaults(),selectionAvailable:true,selectionOnly:true,save:async()=>{},notify:()=>{},
+    source:async options=>{reads.push(Boolean(options?.selectionOnly));return {...source,html:options?.selectionOnly?'<p>Chosen</p>':source.html};},
+    exportFile:async(_content,name)=>{exports.push(name);},output:async request=>{outputs.push(request.title);}});
+  try {
+    await tick();
+    const section=document.querySelector<HTMLDetailsElement>('[data-section="Export range"]')!;
+    const toggle=section.querySelector<HTMLElement>('[role=switch]')!;
+    assert.equal(section.open,true);assert.equal(toggle.getAttribute('aria-checked'),'true');
+    assert.deepEqual(reads,[true]);assert.match(job().html,/Chosen/);
+    assert.equal(document.querySelector('.ps-note-name')!.textContent,'Note — selected text');
+    send({type:'ready',pages:1});
+    send({type:'exported',html:'<html></html>'});await tick();assert.deepEqual(exports,['Note - selection — Print Studio.html']);
+    button('Save PDF').click();send({type:'output',kind:'pdf',html:'<html></html>'});await tick();assert.deepEqual(outputs,['Note - selection']);
+    toggle.click();await tick();
+    assert.deepEqual(reads,[true,false]);assert.match(job().html,/<h1>Note<\/h1>/);
+    assert.equal(document.querySelector('.ps-note-name')!.textContent,'Note');
+    send({type:'ready',pages:1});send({type:'exported',html:'<html></html>'});await tick();assert.equal(exports.at(-1),'Note — Print Studio.html');
   }finally{panel.dispose();}
 });

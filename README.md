@@ -42,6 +42,8 @@ Choose **Content → Note appearance → Preserve text formatting** to keep supp
 
 On mobile, including Obsidian on Apple Vision Pro, **Save PDF** saves into **Print Studio Exports** in your vault; choose a different folder under **Settings → Print Studio → Export folder**. **Open PDF** saves and opens the file so you can share it or print from a supported app. Mobile PDFs contain page images, so text is not selectable; check complex styling before sharing. HTML and preset exports also save into that vault folder. Desktop output keeps selectable text and native printing.
 
+To export part of a note, open **Export range** and enter pages such as `3-5` or `3,6,9`. To export only a passage, select it in the editor, right-click and choose **Print selection in Print Studio**.
+
 Use **Refresh note** after editing the note, changing its theme or updating a snippet. Preview zoom does not change the output size.
 
 ## A few useful details
