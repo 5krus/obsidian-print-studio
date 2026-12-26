@@ -10,11 +10,12 @@ class Modal extends Component {
   open(){} close(){}
 }
 class Plugin extends Component {
-  app={workspace:{on:()=>({})}};
+  // No note is open in this stub, so opening a studio finds no editor selection.
+  app={workspace:{on:()=>({}),getActiveViewOfType:()=>null}};
   async loadData(){return null;}
   addCommand(){} addRibbonIcon(){} registerEvent(){} addSettingTab(){} registerEditorExtension(){}
 }
-const obsidian={Plugin,Component,Modal,PluginSettingTab:Component,
+const obsidian={Plugin,Component,Modal,PluginSettingTab:Component,MarkdownView:class extends Component {},
   Platform:{isDesktopApp:false,isMobileApp:true,isIosApp:true}};
 const module={exports:{}};
 runInNewContext(await readFile('main.js','utf8'),{module,exports:module.exports,console,setTimeout,clearTimeout,structuredClone,AbortController,

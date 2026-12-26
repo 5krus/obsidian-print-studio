@@ -44,6 +44,24 @@ test('mobile Open PDF exports a longer note for opening, independent of zoom',as
   await testInfo.attach('Long mobile PDF',{path,contentType:'application/pdf'});
 });
 
+test('a page range limits the pages in a mobile PDF',async({page},testInfo)=>{
+  await page.goto('/test.html?mobile');
+  await expect(page.getByRole('status')).toContainText('Ready to print');
+  const total=await page.evaluate(()=>window.testPages);expect(total).toBeGreaterThan(4);
+  await page.locator('[data-section="Export range"] summary').click();
+  await page.getByRole('textbox',{name:'Pages',exact:true}).fill('2, 4');
+  await expect(page.getByRole('status')).toHaveText(`${total} pages · 2 selected · Ready to print`);
+  await page.getByRole('button',{name:'Save PDF',exact:true}).click();
+  await expect.poll(()=>page.evaluate(()=>window.testMobileSaved),{timeout:45000}).toEqual({title:'Print validation',open:false});
+  expect(await page.evaluate(()=>window.testNotices)).toEqual([]);
+  const data=Buffer.from(await page.evaluate(()=>window.testMobilePDF));
+  const pdf=await PDFDocument.load(data);
+  expect(pdf.getPageCount()).toBe(2);
+  assertPageBorders(pdf);
+  const path=testInfo.outputPath('mobile-range.pdf');writeFileSync(path,data);
+  await testInfo.attach('Mobile page range PDF',{path,contentType:'application/pdf'});
+});
+
 test('closing a mobile export removes its document without saving a partial PDF',async({page})=>{
   await page.goto('/test.html?mobile&uppercase&cancelMobile');
   await expect(page.getByRole('status')).toContainText('Ready to print');

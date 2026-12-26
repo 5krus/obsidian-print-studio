@@ -8,6 +8,7 @@ import {paperSize} from './settings';
 import {layoutWarnings} from './layout-warnings';
 import {freezePageContent} from './page-snapshot';
 import {sizeTables} from './table-layout';
+import {keepPages} from './page-range';
 declare global {interface Window {PRINT_STUDIO_JOB:PrintJob & {token:string}}}
 const job=window.PRINT_STUDIO_JOB;
 const send=(type:string, extra:Record<string,unknown>={})=>parent.postMessage({type,token:job.token,...extra},'*');
@@ -113,6 +114,9 @@ async function run() {
       // A legal CSS string can contain </style>. Escape it before serializing
       // style text as HTML so a font name or selector cannot inject markup.
       clone.querySelectorAll('style').forEach(style=>{style.textContent=(style.textContent??'').replace(/</g,'\\3c ');});
+      // Page numbers in headers and footers were written during pagination,
+      // so the pages that stay keep the numbers they have in the full document.
+      if(message.pages && !keepPages(clone,message.pages))return;
       clone.querySelector<HTMLElement>('.pagedjs_pages')!.style.removeProperty('zoom');
       clone.querySelector('meta[http-equiv="Content-Security-Policy"]')!.setAttribute('content',"default-src 'none'; script-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:; connect-src 'none';");
       const html='<!doctype html>\n'+clone.outerHTML;

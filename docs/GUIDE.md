@@ -12,6 +12,7 @@ Start with **Studio letterhead**, **Editorial** or **Essential**. Open the secti
 
 | Section | Use it for |
 | --- | --- |
+| **Export range** | The pages to export, or only the text you selected. |
 | **Identity** | Preset name, company name and logo. |
 | **Page layout** | Paper size, orientation, margins and heading breaks. |
 | **Content** | Note appearance and embedded-note titles/properties. |
@@ -73,6 +74,17 @@ Subtitle or author
 ```
 
 These markers do not print. In the note editor, they stay hidden until you move the cursor to their line. Existing `<!-- pagebreak -->` markers also work.
+
+## Export part of a note
+
+Open **Export range** at the top of the left panel.
+
+![The Export range section, with Selected text only switched on and the selected passage in the preview.](images/export-range.png)
+
+- **Pages** limits Save PDF, Print and Export HTML to the pages you list, such as `3-5`, `3,6,9` or `7-` for page 7 to the end. Leave it empty for every page. Page numbers in headers and footers stay as they are in the full document, and the preview keeps showing every page. The range is not saved with the preset.
+- **Selected text only** appears when text was selected in the editor as you opened Print Studio. Switch it on to lay out just that text. To start that way, select the text, then right-click it and choose **Print selection in Print Studio**, or run **Print Studio: Preview & print selected text**.
+
+Select text in the editor (source or live preview); a selection made in reading view is not picked up. Footnotes and reference-style links defined outside the selection are not carried over.
 
 ## Print and export
 
